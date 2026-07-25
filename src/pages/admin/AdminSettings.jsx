@@ -1,6 +1,12 @@
 import { useEffect, useState } from 'react'
 import { doc, getDoc, updateDoc } from 'firebase/firestore'
-import { db } from '../../firebase/config'
+import { db, auth } from '../../firebase/config'
+import {
+  updatePassword,
+  updateEmail,
+  reauthenticateWithCredential,
+  EmailAuthProvider
+} from 'firebase/auth'
 import AdminLayout from '../../components/AdminLayout'
 
 function SettingSection({ title, children }) {
@@ -13,33 +19,96 @@ function SettingSection({ title, children }) {
 }
 
 export default function AdminSettings() {
-  const [settings, setSettings] = useState({
-    regularFundAmount: 2500,
-    adminUsername: '', adminPassword: '',
-    userUsername: '',  userPassword: '',
+  const [fundAmount, setFundAmount] = useState(2500)
+  const [loading, setLoading]       = useState(true)
+  const [saving, setSaving]         = useState(null)
+  const [toast, setToast]           = useState({ msg: '', type: 'success' })
+  const [showPw, setShowPw]         = useState({})
+
+  // Admin credentials form
+  const [adminForm, setAdminForm] = useState({
+    currentPassword: '', newEmail: '', newPassword: ''
   })
-  const [loading, setLoading]   = useState(true)
-  const [saving, setSaving]     = useState(null) // which section is saving
-  const [toast, setToast]       = useState('')
-  const [showPw, setShowPw]     = useState({ adminPw: false, userPw: false })
+
+  // User credentials form
+  const [userForm, setUserForm] = useState({
+    adminPassword: '', newUserEmail: '', newUserPassword: ''
+  })
 
   useEffect(() => {
     getDoc(doc(db, 'settings', 'main')).then(snap => {
-      if (snap.exists()) setSettings(snap.data())
+      if (snap.exists()) setFundAmount(snap.data().regularFundAmount || 2500)
       setLoading(false)
     })
   }, [])
 
-  const showToast = (msg) => { setToast(msg); setTimeout(() => setToast(''), 3000) }
+  const showToast = (msg, type = 'success') => {
+    setToast({ msg, type })
+    setTimeout(() => setToast({ msg: '', type: 'success' }), 3000)
+  }
 
-  const save = async (section, data) => {
-    setSaving(section)
+  // ── Save Fund Amount ─────────────────────────────────────────────
+  const saveFundAmount = async () => {
+    setSaving('fund')
     try {
-      await updateDoc(doc(db, 'settings', 'main'), data)
-      setSettings(p => ({ ...p, ...data }))
-      showToast('Settings saved successfully!')
+      await updateDoc(doc(db, 'settings', 'main'), {
+        regularFundAmount: Number(fundAmount)
+      })
+      showToast('Fund amount updated successfully!')
     } catch {
-      showToast('Error saving. Please try again.')
+      showToast('Error saving. Please try again.', 'error')
+    } finally { setSaving(null) }
+  }
+
+  // ── Update Admin Credentials ─────────────────────────────────────
+  const saveAdminCredentials = async () => {
+    if (!adminForm.currentPassword) {
+      showToast('Enter your current password first!', 'error')
+      return
+    }
+    setSaving('admin')
+    try {
+      const user = auth.currentUser
+      // Re-authenticate first
+      const credential = EmailAuthProvider.credential(user.email, adminForm.currentPassword)
+      await reauthenticateWithCredential(user, credential)
+
+      // Update email if changed
+      if (adminForm.newEmail && adminForm.newEmail !== user.email) {
+        await updateEmail(user, adminForm.newEmail)
+      }
+      // Update password if provided
+      if (adminForm.newPassword) {
+        await updatePassword(user, adminForm.newPassword)
+      }
+
+      setAdminForm({ currentPassword: '', newEmail: '', newPassword: '' })
+      showToast('Admin credentials updated!')
+    } catch (e) {
+      if (e.code === 'auth/wrong-password') {
+        showToast('Current password is wrong!', 'error')
+      } else {
+        showToast('Error: ' + e.message, 'error')
+      }
+    } finally { setSaving(null) }
+  }
+
+  // ── Update User Credentials (stored in Firestore) ────────────────
+  const saveUserCredentials = async () => {
+    if (!userForm.newUserEmail && !userForm.newUserPassword) {
+      showToast('Enter new email or password!', 'error')
+      return
+    }
+    setSaving('user')
+    try {
+      const updates = {}
+      if (userForm.newUserEmail)    updates.userEmail    = userForm.newUserEmail
+      if (userForm.newUserPassword) updates.userPassword = userForm.newUserPassword
+      await updateDoc(doc(db, 'settings', 'main'), updates)
+      setUserForm({ adminPassword: '', newUserEmail: '', newUserPassword: '' })
+      showToast('User credentials updated!')
+    } catch {
+      showToast('Error saving. Please try again.', 'error')
     } finally { setSaving(null) }
   }
 
@@ -53,10 +122,12 @@ export default function AdminSettings() {
 
   return (
     <AdminLayout title="Settings">
+
       {/* Toast */}
-      {toast && (
-        <div className="fixed top-6 right-6 z-50 bg-green-600 text-white px-5 py-3 rounded-xl shadow-lg text-sm font-medium animate-pulse">
-          ✓ {toast}
+      {toast.msg && (
+        <div className={`fixed top-6 right-6 z-50 px-5 py-3 rounded-xl shadow-lg text-sm font-medium text-white
+          ${toast.type === 'error' ? 'bg-red-600' : 'bg-green-600'}`}>
+          {toast.type === 'error' ? '✗' : '✓'} {toast.msg}
         </div>
       )}
 
@@ -64,45 +135,60 @@ export default function AdminSettings() {
 
         {/* Fund Amount */}
         <SettingSection title="Regular Fund Amount">
-          <p className="text-sm text-gray-500">The default monthly contribution amount for all members.</p>
+          <p className="text-sm text-gray-500">Default monthly contribution for all members.</p>
           <div className="flex items-end gap-3">
             <div className="flex-1">
               <label className="label">Amount (Rs.)</label>
               <input className="input" type="number" min="0"
-                value={settings.regularFundAmount}
-                onChange={e => setSettings(p => ({ ...p, regularFundAmount: e.target.value }))} />
+                value={fundAmount}
+                onChange={e => setFundAmount(e.target.value)} />
             </div>
-            <button onClick={() => save('fund', { regularFundAmount: Number(settings.regularFundAmount) })}
-              disabled={saving === 'fund'} className="btn-primary">
+            <button onClick={saveFundAmount} disabled={saving === 'fund'} className="btn-primary">
               {saving === 'fund' ? 'Saving...' : 'Save'}
             </button>
           </div>
-          <p className="text-xs text-gray-400">Note: Changing this only affects new records. Existing records keep their original amount.</p>
+          <p className="text-xs text-gray-400">Historical records keep their original amount.</p>
         </SettingSection>
 
         {/* Admin Credentials */}
         <SettingSection title="Admin Credentials">
+          <p className="text-sm text-gray-500">
+            Current admin email: <strong>{auth.currentUser?.email}</strong>
+          </p>
           <div className="space-y-3">
             <div>
-              <label className="label">Admin Username</label>
-              <input className="input" value={settings.adminUsername}
-                onChange={e => setSettings(p => ({ ...p, adminUsername: e.target.value }))} />
-            </div>
-            <div>
-              <label className="label">Admin Password</label>
+              <label className="label">Current Password *</label>
               <div className="relative">
-                <input className="input pr-10" type={showPw.adminPw ? 'text' : 'password'}
-                  value={settings.adminPassword}
-                  onChange={e => setSettings(p => ({ ...p, adminPassword: e.target.value }))} />
-                <button type="button" onClick={() => setShowPw(p => ({ ...p, adminPw: !p.adminPw }))}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 text-xs">
-                  {showPw.adminPw ? 'Hide' : 'Show'}
+                <input className="input pr-10" type={showPw.curr ? 'text' : 'password'}
+                  placeholder="Enter current password"
+                  value={adminForm.currentPassword}
+                  onChange={e => setAdminForm(p => ({ ...p, currentPassword: e.target.value }))} />
+                <button type="button" onClick={() => setShowPw(p => ({ ...p, curr: !p.curr }))}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs">
+                  {showPw.curr ? 'Hide' : 'Show'}
                 </button>
               </div>
             </div>
-            <button onClick={() => save('admin', { adminUsername: settings.adminUsername, adminPassword: settings.adminPassword })}
-              disabled={saving === 'admin' || !settings.adminUsername || !settings.adminPassword}
-              className="btn-primary">
+            <div>
+              <label className="label">New Email (optional)</label>
+              <input className="input" type="email" placeholder="Enter new email"
+                value={adminForm.newEmail}
+                onChange={e => setAdminForm(p => ({ ...p, newEmail: e.target.value }))} />
+            </div>
+            <div>
+              <label className="label">New Password (optional)</label>
+              <div className="relative">
+                <input className="input pr-10" type={showPw.adminNew ? 'text' : 'password'}
+                  placeholder="Enter new password"
+                  value={adminForm.newPassword}
+                  onChange={e => setAdminForm(p => ({ ...p, newPassword: e.target.value }))} />
+                <button type="button" onClick={() => setShowPw(p => ({ ...p, adminNew: !p.adminNew }))}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs">
+                  {showPw.adminNew ? 'Hide' : 'Show'}
+                </button>
+              </div>
+            </div>
+            <button onClick={saveAdminCredentials} disabled={saving === 'admin'} className="btn-primary">
               {saving === 'admin' ? 'Saving...' : 'Update Admin Credentials'}
             </button>
           </div>
@@ -113,28 +199,32 @@ export default function AdminSettings() {
           <p className="text-sm text-gray-500">All members share this single login.</p>
           <div className="space-y-3">
             <div>
-              <label className="label">User Username</label>
-              <input className="input" value={settings.userUsername}
-                onChange={e => setSettings(p => ({ ...p, userUsername: e.target.value }))} />
+              <label className="label">New User Email (optional)</label>
+              <input className="input" type="email" placeholder="Enter new user email"
+                value={userForm.newUserEmail}
+                onChange={e => setUserForm(p => ({ ...p, newUserEmail: e.target.value }))} />
             </div>
             <div>
-              <label className="label">User Password</label>
+              <label className="label">New User Password (optional)</label>
               <div className="relative">
-                <input className="input pr-10" type={showPw.userPw ? 'text' : 'password'}
-                  value={settings.userPassword}
-                  onChange={e => setSettings(p => ({ ...p, userPassword: e.target.value }))} />
-                <button type="button" onClick={() => setShowPw(p => ({ ...p, userPw: !p.userPw }))}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 text-xs">
-                  {showPw.userPw ? 'Hide' : 'Show'}
+                <input className="input pr-10" type={showPw.userNew ? 'text' : 'password'}
+                  placeholder="Enter new user password"
+                  value={userForm.newUserPassword}
+                  onChange={e => setUserForm(p => ({ ...p, newUserPassword: e.target.value }))} />
+                <button type="button" onClick={() => setShowPw(p => ({ ...p, userNew: !p.userNew }))}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs">
+                  {showPw.userNew ? 'Hide' : 'Show'}
                 </button>
               </div>
             </div>
-            <button onClick={() => save('user', { userUsername: settings.userUsername, userPassword: settings.userPassword })}
-              disabled={saving === 'user' || !settings.userUsername || !settings.userPassword}
-              className="btn-primary">
+            <button onClick={saveUserCredentials} disabled={saving === 'user'} className="btn-primary">
               {saving === 'user' ? 'Saving...' : 'Update User Credentials'}
             </button>
           </div>
+          <p className="text-xs text-gray-400">
+            ⚠️ User email/password Firebase Console se update karna hoga:<br />
+            <strong>Firebase Console → Authentication → Users → user@gmail.com → Edit</strong>
+          </p>
         </SettingSection>
 
       </div>

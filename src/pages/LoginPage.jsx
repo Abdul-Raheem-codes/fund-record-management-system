@@ -3,16 +3,19 @@ import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 
 export default function LoginPage() {
-  const { login, loading } = useAuth()
-  const navigate = useNavigate()
-  const [form, setForm] = useState({ username: '', password: '' })
-  const [error, setError] = useState('')
-  const [show, setShow] = useState(false)
+  const { login } = useAuth()
+  const navigate  = useNavigate()
+  const [form, setForm] = useState({ email: '', password: '' })
+  const [error, setError]   = useState('')
+  const [loading, setLoading] = useState(false)
+  const [show, setShow]     = useState(false)
 
   const handleSubmit = async (e) => {
     e.preventDefault()
     setError('')
-    const res = await login(form.username.trim(), form.password)
+    setLoading(true)
+    const res = await login(form.email.trim(), form.password)
+    setLoading(false)
     if (res.success) {
       navigate(res.role === 'admin' ? '/admin' : '/user')
     } else {
@@ -23,7 +26,7 @@ export default function LoginPage() {
   return (
     <div className="min-h-screen bg-gradient-to-br from-[#1E3A5F] via-[#2E86AB] to-[#1E3A5F] flex items-center justify-center p-4">
       <div className="w-full max-w-md">
-        {/* Logo / Title */}
+        {/* Logo */}
         <div className="text-center mb-8">
           <div className="inline-flex items-center justify-center w-16 h-16 bg-white/10 backdrop-blur rounded-2xl mb-4">
             <svg className="w-9 h-9 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -31,7 +34,7 @@ export default function LoginPage() {
                 d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
             </svg>
           </div>
-          <h1 className="text-3xl font-bold text-white">Apna Paisa Apni Marzi</h1>
+          <h1 className="text-3xl font-bold text-white">Fund Record</h1>
           <p className="text-white/60 mt-1 text-sm">Management System</p>
         </div>
 
@@ -47,27 +50,20 @@ export default function LoginPage() {
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="label">Username</label>
-              <input
-                className="input"
-                type="text"
-                placeholder="Enter username"
-                value={form.username}
-                onChange={e => setForm(p => ({ ...p, username: e.target.value }))}
-                required
-              />
+              <label className="label">Email</label>
+              <input className="input" type="email" placeholder="Enter your email"
+                value={form.email}
+                onChange={e => setForm(p => ({ ...p, email: e.target.value }))}
+                required />
             </div>
             <div>
               <label className="label">Password</label>
               <div className="relative">
-                <input
-                  className="input pr-10"
-                  type={show ? 'text' : 'password'}
+                <input className="input pr-10" type={show ? 'text' : 'password'}
                   placeholder="Enter password"
                   value={form.password}
                   onChange={e => setForm(p => ({ ...p, password: e.target.value }))}
-                  required
-                />
+                  required />
                 <button type="button" onClick={() => setShow(!show)}
                   className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
                   {show
@@ -77,14 +73,13 @@ export default function LoginPage() {
                 </button>
               </div>
             </div>
-
             <button type="submit" disabled={loading} className="btn-primary w-full py-2.5 mt-2">
               {loading ? 'Signing in...' : 'Sign In'}
             </button>
           </form>
 
           <p className="text-center text-xs text-gray-400 mt-6">
-            Apna Pesa Apni Marzi Management System v1.0
+           Apna Pesa Apni Marzi
           </p>
         </div>
       </div>

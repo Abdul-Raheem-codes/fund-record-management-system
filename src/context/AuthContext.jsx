@@ -1,51 +1,55 @@
 import { createContext, useContext, useState, useEffect } from 'react'
-import { doc, getDoc } from 'firebase/firestore'
-import { db } from '../firebase/config'
+import { signInWithEmailAndPassword, signOut, onAuthStateChanged } from 'firebase/auth'
+import { auth } from '../firebase/config'
 
 const AuthContext = createContext(null)
 
+// Admin email — yeh check karne ke liye ke kaun admin hai
+const ADMIN_EMAIL = 'admin@gmail.com'
+
 export function AuthProvider({ children }) {
-  const [user, setUser] = useState(() => {
-    const saved = sessionStorage.getItem('frms_user')
-    return saved ? JSON.parse(saved) : null
-  })
-  const [loading, setLoading] = useState(false)
+  const [user, setUser]       = useState(null)
+  const [loading, setLoading] = useState(true)
 
-  const login = async (username, password) => {
-    setLoading(true)
-    try {
-      const snap = await getDoc(doc(db, 'settings', 'main'))
-      if (!snap.exists()) throw new Error('Settings not found. Please seed the database.')
-      const s = snap.data()
-
-      if (username === s.adminUsername && password === s.adminPassword) {
-        const u = { role: 'admin', username }
-        setUser(u)
-        sessionStorage.setItem('frms_user', JSON.stringify(u))
-        return { success: true, role: 'admin' }
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (firebaseUser) => {
+      if (firebaseUser) {
+        setUser({
+          email: firebaseUser.email,
+          role:  firebaseUser.email === ADMIN_EMAIL ? 'admin' : 'user',
+          uid:   firebaseUser.uid,
+        })
+      } else {
+        setUser(null)
       }
-      if (username === s.userUsername && password === s.userPassword) {
-        const u = { role: 'user', username }
-        setUser(u)
-        sessionStorage.setItem('frms_user', JSON.stringify(u))
-        return { success: true, role: 'user' }
-      }
-      return { success: false, message: 'Invalid username or password' }
-    } catch (e) {
-      return { success: false, message: e.message }
-    } finally {
       setLoading(false)
+    })
+    return () => unsub()
+  }, [])
+
+  const login = async (email, password) => {
+    try {
+      const result = await signInWithEmailAndPassword(auth, email, password)
+      const role = result.user.email === ADMIN_EMAIL ? 'admin' : 'user'
+      return { success: true, role }
+    } catch (e) {
+      let message = 'Invalid email or password'
+      if (e.code === 'auth/user-not-found')    message = 'User not found'
+      if (e.code === 'auth/wrong-password')    message = 'Wrong password'
+      if (e.code === 'auth/invalid-email')     message = 'Invalid email'
+      if (e.code === 'auth/too-many-requests') message = 'Too many attempts. Try later'
+      return { success: false, message }
     }
   }
 
-  const logout = () => {
+  const logout = async () => {
+    await signOut(auth)
     setUser(null)
-    sessionStorage.removeItem('frms_user')
   }
 
   return (
     <AuthContext.Provider value={{ user, login, logout, loading }}>
-      {children}
+      {!loading && children}
     </AuthContext.Provider>
   )
 }
